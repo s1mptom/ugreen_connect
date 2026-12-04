@@ -209,3 +209,51 @@ def test_a_rate_limit_is_not_retried_against_the_catalog():
     with pytest.raises(api_module.UgreenRateLimited):
         asyncio.run(client.get_product_model(serialNo="030002"))
     assert asked == ["latest_issued"]
+
+
+# --- the device list the app reads since 1.7 (#61) --------------------------------
+
+CHARGER = {"deviceUniqueCode": "4c34f4", "productSerialNo": "030002", "extra": {"iotId": "x"}}
+
+
+def _listing(v2, v1):
+    """v2 and v1 answers: a list, or an exception to raise."""
+    client = api_module.UgreenApi(session=None, base_url="https://example.invalid")
+    asked: list[str] = []
+
+    async def _request(path, body=None, **_kw):
+        route = "v2" if "/v2/" in path else "v1"
+        asked.append(route)
+        answer = v2 if route == "v2" else v1
+        if isinstance(answer, Exception):
+            raise answer
+        return {"data": answer}
+
+    client._request = _request
+    return client, asked
+
+
+def test_a_charger_only_the_v2_list_has_is_found():
+    client, asked = _listing([CHARGER], [])
+    assert asyncio.run(client.get_devices()) == [CHARGER]
+    assert asked == ["v2", "v1"]
+
+
+def test_both_lists_are_read_and_a_charger_in_both_counts_once():
+    """v2 answers an empty list for a charger an older app bound (seen live)."""
+    older = {"deviceUniqueCode": "a1b2c3", "productSerialNo": "030007"}
+    client, _ = _listing([CHARGER], [older, CHARGER])
+    assert asyncio.run(client.get_devices()) == [older, CHARGER]
+
+
+def test_a_v2_failure_leaves_the_v1_list():
+    client, asked = _listing(api_module.UgreenError("HTTP 404"), [CHARGER])
+    assert asyncio.run(client.get_devices()) == [CHARGER]
+    assert asked == ["v2", "v1"]
+
+
+def test_a_rate_limit_on_v2_is_not_answered_from_v1():
+    client, asked = _listing(api_module.UgreenRateLimited("too many"), [CHARGER])
+    with pytest.raises(api_module.UgreenRateLimited):
+        asyncio.run(client.get_devices())
+    assert asked == ["v2"]

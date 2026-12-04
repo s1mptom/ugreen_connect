@@ -375,16 +375,38 @@ class UgreenApi:
         return (await self._post("/app/v1/user/getUserInfo", {})).get("data")
 
     async def get_devices(self) -> list[dict[str, Any]]:
-        """Return the bound devices for this account."""
-        data = (await self._request("/app/v1/variety/deviceList", method="GET")).get("data")
+        """Return the bound devices for this account: both lists, v1 first.
+
+        App 1.7 binds through a v2 API whose list holds only what it bound
+        (#61); a charger bound by an older app is in the v1 list only, and v2
+        answers an empty list for it. A v2 failure leaves v1 alone, as before.
+        """
+        try:
+            newer = self._device_list(
+                await self._request("/app/v2/device/bind/deviceList", method="GET"), "v2"
+            )
+        except (UgreenAuthError, UgreenRateLimited):
+            raise
+        except UgreenError as err:
+            _LOGGER.debug("v2 deviceList failed: %s", err)
+            newer = []
+        older = self._device_list(
+            await self._request("/app/v1/variety/deviceList", method="GET"), "v1"
+        )
+        known = {d.get("deviceUniqueCode") for d in older} - {None, ""}
+        return older + [d for d in newer if d.get("deviceUniqueCode") not in known]
+
+    @staticmethod
+    def _device_list(payload: dict[str, Any], route: str) -> list[dict[str, Any]]:
+        data = payload.get("data")
+        # The shape only: the list is every charger's MAC, serial and cloud id.
+        _LOGGER.debug("%s deviceList: %s", route, describe(data))
         if isinstance(data, list):
             return data
         if isinstance(data, dict):
             for key in ("list", "records", "devices", "data"):
                 if isinstance(data.get(key), list):
                     return data[key]
-        # The shape only: the list is every charger's MAC, serial and cloud id.
-        _LOGGER.debug("deviceList returned an unrecognised shape: %s", describe(data))
         return []
 
     async def get_product_model(self, **params: Any) -> Any:
