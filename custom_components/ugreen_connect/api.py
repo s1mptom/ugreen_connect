@@ -391,10 +391,25 @@ class UgreenApi:
         """Product metadata for a `serialNo` (productKey, model name, images).
 
         The `/v2` variant advertised in the app returns 404 on this deployment.
+        Some accounts get `request param error (code 100017)` here (#60); the
+        app itself reads the model from the product catalog, so that is asked
+        next, by the same serial.
         """
-        return (
-            await self._post("/app/v1/product/model/latest_issued", params)
-        ).get("data")
+        try:
+            return (
+                await self._post("/app/v1/product/model/latest_issued", params)
+            ).get("data")
+        except (UgreenAuthError, UgreenRateLimited):
+            raise
+        except UgreenError:
+            catalog = (
+                await self._request("/app/v1/product/model/list_issued_v2", method="GET")
+            ).get("data")
+            models = catalog.get("productModelDtoList") if isinstance(catalog, dict) else None
+            for model in models or []:
+                if isinstance(model, dict) and model.get("serialNo") == params.get("serialNo"):
+                    return model
+            raise
 
     async def check_firmware(self, product_serial: str, version_code: int) -> dict[str, Any] | None:
         """New firmware for a charger at `version_code`, or None if it is current.

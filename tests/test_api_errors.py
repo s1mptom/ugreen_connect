@@ -159,3 +159,53 @@ def test_an_upload_error_does_not_carry_the_signed_slot_along(_forgetful):
         asyncio.run(client.upload_wallpaper(b"\xff\xd8", "a.jpg", "FF7J0000000000001", "030002"))
     assert signed not in str(err.value)
     assert err.value.__cause__ is None and err.value.__suppress_context__
+
+
+# --- a model lookup the cloud refuses (#60) ---------------------------------------
+
+CATALOG = {"productModelDtoList": [
+    {"serialNo": "030007", "productNo": "X776"},
+    {"serialNo": "030002", "productNo": "X783", "name": "UGREEN Nexode Pro X783"},
+]}
+
+
+def _lookup(latest: Exception | dict, catalog: dict | None = CATALOG):
+    client = api_module.UgreenApi(session=None, base_url="https://example.invalid")
+    asked: list[str] = []
+
+    async def _request(path, body=None, **_kw):
+        asked.append(path.rsplit("/", 1)[-1])
+        if path.endswith("latest_issued"):
+            if isinstance(latest, Exception):
+                raise latest
+            return {"data": latest}
+        return {"data": catalog}
+
+    client._request = _request
+    return client, asked
+
+
+def test_a_refused_model_lookup_falls_back_to_the_catalog():
+    client, asked = _lookup(api_module.UgreenError("request param error (code 100017)"))
+    product = asyncio.run(client.get_product_model(serialNo="030002"))
+    assert product["productNo"] == "X783"
+    assert asked == ["latest_issued", "list_issued_v2"]
+
+
+def test_a_serial_the_catalog_lacks_still_fails():
+    client, _ = _lookup(api_module.UgreenError("request param error (code 100017)"))
+    with pytest.raises(api_module.UgreenError):
+        asyncio.run(client.get_product_model(serialNo="999999"))
+
+
+def test_a_working_lookup_never_reads_the_catalog():
+    client, asked = _lookup({"productNo": "X783"})
+    assert asyncio.run(client.get_product_model(serialNo="030002")) == {"productNo": "X783"}
+    assert asked == ["latest_issued"]
+
+
+def test_a_rate_limit_is_not_retried_against_the_catalog():
+    client, asked = _lookup(api_module.UgreenRateLimited("too many requests"))
+    with pytest.raises(api_module.UgreenRateLimited):
+        asyncio.run(client.get_product_model(serialNo="030002"))
+    assert asked == ["latest_issued"]
