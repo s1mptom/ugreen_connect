@@ -240,7 +240,7 @@ def test_a_charger_only_the_v2_list_has_is_found():
 
 
 def test_both_lists_are_read_and_a_charger_in_both_counts_once():
-    """v2 answers an empty list for a charger an older app bound (seen live)."""
+    """With the app's token v2 also holds what an older app bound (seen live)."""
     older = {"deviceUniqueCode": "a1b2c3", "productSerialNo": "030007"}
     client, _ = _listing([CHARGER], [older, CHARGER])
     assert asyncio.run(client.get_devices()) == [older, CHARGER]
@@ -257,3 +257,14 @@ def test_a_rate_limit_on_v2_is_not_answered_from_v1():
     with pytest.raises(api_module.UgreenRateLimited):
         asyncio.run(client.get_devices())
     assert asked == ["v2"]
+
+
+def test_the_login_and_every_call_carry_the_app_identity():
+    """The v2 list is empty for a token issued without it (#61, seen live)."""
+    client = api_module.UgreenApi(session=None, base_url="https://example.invalid")
+    client._token = "t"
+    for auth in (False, True):
+        headers = client._headers(auth)
+        assert headers["x-ugreen-app-system"] == "android"
+        assert headers["x-ugreen-app-name"] == "UGREEN CONNECT"
+        assert headers["x-ugreen-app-serialNo"] == "com.ugreen.iot.connect"

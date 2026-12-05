@@ -149,6 +149,11 @@ class UgreenApi:
             # Rejected with code 100013 "Missing request header [language]"
             # on some endpoints if absent.
             "language": self._language,
+            # The app's identity, sent from the login on: the token is tied to
+            # it, and the v2 device list is empty for a token without it (#61).
+            "x-ugreen-app-system": "android",
+            "x-ugreen-app-name": "UGREEN CONNECT",
+            "x-ugreen-app-serialNo": "com.ugreen.iot.connect",
         }
         if auth and self._token:
             # The cloud hands back a token that already carries the "Bearer "
@@ -377,9 +382,10 @@ class UgreenApi:
     async def get_devices(self) -> list[dict[str, Any]]:
         """Return the bound devices for this account: both lists, v1 first.
 
-        App 1.7 binds through a v2 API whose list holds only what it bound
-        (#61); a charger bound by an older app is in the v1 list only, and v2
-        answers an empty list for it. A v2 failure leaves v1 alone, as before.
+        App 1.7 reads only the v2 list, which is empty unless the token was
+        issued to the app (the identity headers in _headers, #61); a charger
+        bound by app 1.7 is in no other list. v1 is still read as it always was,
+        and a v2 failure leaves it alone.
         """
         try:
             newer = self._device_list(
@@ -464,7 +470,6 @@ class UgreenApi:
             "/app/v1/variety/getAppInfo",
             {"platform": APP_INFO_PLATFORM},
             method="GET",
-            extra_headers={"x-ugreen-app-system": "android"},
         )
         data = payload.get("data")
         if not isinstance(data, dict):
@@ -481,10 +486,7 @@ class UgreenApi:
                 "state": str(uuid.uuid4()),
             },
             # This endpoint is the one that insists on knowing the region.
-            extra_headers={
-                "serverNodeCode": self._region,
-                "x-ugreen-app-system": "android",
-            },
+            extra_headers={"serverNodeCode": self._region},
         )
         code = (payload.get("data") or {}).get("code")
         if not code:
