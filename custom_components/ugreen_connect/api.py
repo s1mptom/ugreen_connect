@@ -442,8 +442,15 @@ class UgreenApi:
         except (UgreenAuthError, UgreenRateLimited):
             raise
         except UgreenError as err:
+            # The catalog is per app: without the app's package name it is the
+            # audio products', with no charger in it. The header alone is
+            # enough, and it leaves the session as it is (unlike the app name).
             catalog = (
-                await self._request("/app/v1/product/model/list_issued_v2", method="GET")
+                await self._request(
+                    "/app/v1/product/model/list_issued_v2",
+                    method="GET",
+                    extra_headers={"x-ugreen-app-serialNo": "com.ugreen.iot.connect"},
+                )
             ).get("data")
             models = catalog.get("productModelDtoList") if isinstance(catalog, dict) else None
             for model in models or []:

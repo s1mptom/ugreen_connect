@@ -169,7 +169,11 @@ CATALOG = {"productModelDtoList": [
 ]}
 
 
+asked_with: dict[str, str] = {}  # the headers the last catalog request carried
+
+
 def _lookup(latest: Exception | dict, catalog: dict | None = CATALOG):
+    asked_with.clear()
     client = api_module.UgreenApi(session=None, base_url="https://example.invalid")
     asked: list[str] = []
 
@@ -179,6 +183,7 @@ def _lookup(latest: Exception | dict, catalog: dict | None = CATALOG):
             if isinstance(latest, Exception):
                 raise latest
             return {"data": latest}
+        asked_with.update(_kw.get("extra_headers") or {})
         return {"data": catalog}
 
     client._request = _request
@@ -190,6 +195,8 @@ def test_a_refused_model_lookup_falls_back_to_the_catalog():
     product = asyncio.run(client.get_product_model(serialNo="030002"))
     assert product["productNo"] == "X783"
     assert asked == ["latest_issued", "list_issued_v2"]
+    # Without the app's package name the catalog has no charger in it.
+    assert asked_with == {"x-ugreen-app-serialNo": "com.ugreen.iot.connect"}
 
 
 def test_a_serial_the_catalog_lacks_still_fails():
