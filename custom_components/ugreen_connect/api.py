@@ -125,8 +125,6 @@ class UgreenApi:
         self._user_id: str | None = None
         self._expires_at: float = 0.0
         self._credentials: tuple[str, str] | None = None
-        # Sign in as the phone app: only an account v1 lists nothing for (get_devices).
-        self._app_login = False
         # When the cloud may be spoken to again after a rate limit.
         self._rate_limited_until = 0.0
         self._relogin_lock = asyncio.Lock()
@@ -152,14 +150,6 @@ class UgreenApi:
             # on some endpoints if absent.
             "language": self._language,
         }
-        if self._app_login:
-            # The app's identity, from the login on: the token is tied to it,
-            # and the v2 device list is empty for a token without it (#61).
-            headers |= {
-                "x-ugreen-app-system": "android",
-                "x-ugreen-app-name": "UGREEN CONNECT",
-                "x-ugreen-app-serialNo": "com.ugreen.iot.connect",
-            }
         if auth and self._token:
             # The cloud hands back a token that already carries the "Bearer "
             # prefix, so adding another one would double it.
@@ -385,34 +375,18 @@ class UgreenApi:
         return (await self._post("/app/v1/user/getUserInfo", {})).get("data")
 
     async def get_devices(self) -> list[dict[str, Any]]:
-        """Return the bound devices for this account: v1, then v2 if needed.
+        """The chargers in the account's own list.
 
-        A charger bound by app 1.7 is only in the v2 list, and v2 answers only
-        a login made as the app (#61). That login shares the phone app's
-        session: each signs the other out, over and over (seen live). So it is
-        made only for an account v1 lists nothing for.
-        shortcut: an account with a charger in v1 never sees one bound later by
-        app 1.7; make it an option if such an account turns up.
+        Not every charger the account has: app 1.7 binds one in a second list,
+        which answers only a login made under the app's name -- and that login
+        takes the phone app's session, each signing the other out for as long
+        as both run (#61). So no call here is made under that name. A charger
+        this list lacks is found at the gateway, where the app binds it too
+        (see the coordinator's `_bound_only`).
         """
-        older = self._device_list(
+        return self._device_list(
             await self._request("/app/v1/variety/deviceList", method="GET"), "v1"
         )
-        if not older and not self._app_login and self._credentials:
-            self._app_login = True
-            await self._relogin(force=True)
-        if not self._app_login:
-            return older
-        try:
-            newer = self._device_list(
-                await self._request("/app/v2/device/bind/deviceList", method="GET"), "v2"
-            )
-        except (UgreenAuthError, UgreenRateLimited):
-            raise
-        except UgreenError as err:
-            _LOGGER.debug("v2 deviceList failed: %s", err)
-            newer = []
-        known = {d.get("deviceUniqueCode") for d in older} - {None, ""}
-        return older + [d for d in newer if d.get("deviceUniqueCode") not in known]
 
     @staticmethod
     def _device_list(payload: dict[str, Any], route: str) -> list[dict[str, Any]]:
@@ -442,22 +416,30 @@ class UgreenApi:
         except (UgreenAuthError, UgreenRateLimited):
             raise
         except UgreenError as err:
-            # The catalog is per app: without the app's package name it is the
-            # audio products', with no charger in it. The header alone is
-            # enough, and it leaves the session as it is (unlike the app name).
-            catalog = (
-                await self._request(
-                    "/app/v1/product/model/list_issued_v2",
-                    method="GET",
-                    extra_headers={"x-ugreen-app-serialNo": "com.ugreen.iot.connect"},
-                )
-            ).get("data")
-            models = catalog.get("productModelDtoList") if isinstance(catalog, dict) else None
-            for model in models or []:
-                if isinstance(model, dict) and model.get("serialNo") == params.get("serialNo"):
+            for model in await self.product_catalog():
+                if model.get("serialNo") == params.get("serialNo"):
                     _LOGGER.debug("latest_issued refused (%s); the product catalog answered", err)
                     return model
             raise
+
+    async def product_catalog(self) -> list[dict[str, Any]]:
+        """Every model the app knows: its code, name and gateway product key.
+
+        The catalog is per app: without the app's package name it is the audio
+        products', with no charger in it. The header alone is enough, and it
+        leaves the session as it is (unlike the app's name, see get_devices).
+        """
+        catalog = (
+            await self._request(
+                "/app/v1/product/model/list_issued_v2",
+                method="GET",
+                extra_headers={"x-ugreen-app-serialNo": "com.ugreen.iot.connect"},
+            )
+        ).get("data")
+        models = catalog.get("productModelDtoList") if isinstance(catalog, dict) else None
+        if not isinstance(models, list):
+            return []
+        return [model for model in models if isinstance(model, dict)]
 
     async def check_firmware(self, product_serial: str, version_code: int) -> dict[str, Any] | None:
         """New firmware for a charger at `version_code`, or None if it is current.

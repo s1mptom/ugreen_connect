@@ -21,6 +21,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from . import logsafe
 from .api import UgreenApi, UgreenAuthError, UgreenError
 from .const import (
+    BINDINGS_INTERVAL,
     CONF_CHARGERS,
     CONF_IDLE_END,
     CONF_OFFERED,
@@ -47,6 +48,7 @@ from .const import (
     WALLPAPER_MISS_INTERVAL,
 )
 from .protocol import (
+    QUERY_GET_SN,
     QUERY_GET_WIFI_SSID,
     UPGRADE_DONE,
     UPGRADE_FAILED,
@@ -147,6 +149,18 @@ class UgreenCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Every charger on the account, added or not, as the device list gave
         # it last. The options form offers these.
         self.account_devices: list[dict[str, Any]] = []
+        # The chargers only the gateway lists (see _bound_only), as last put
+        # together, and what each took: its unit code, its product, and how
+        # many times one of the two could not be had.
+        self._bound: list[dict[str, Any]] = []
+        self._bindings_due = 0.0
+        # In hass.data, as the installs below are: an entry reloaded while a
+        # charger installs firmware must not ask that charger who it is.
+        # shortcut: not kept across a restart, so a charger that is offline
+        # then is absent until it is back; write it to a store if that bites.
+        self._serials: dict[str, str] = hass.data.setdefault(f"{DOMAIN}_serials", {})
+        self._catalog: dict[str, dict[str, Any]] = {}
+        self._bound_tries: dict[str, int] = {}
         # The firmware the account API offered each charger, which MCU version
         # it was asked about, and when to ask again.
         self._offers: dict[str, tuple[dict[str, Any] | None, int, float]] = {}
@@ -202,6 +216,7 @@ class UgreenCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise ConfigEntryAuthFailed(str(err)) from err
         except UgreenError as err:
             raise UpdateFailed(str(err)) from err
+        devices = devices + await self._bound_only(devices)
 
         # Every charger's own identifiers, the moment they are known, so no
         # line from here on carries them (see logsafe) -- the ones left out
@@ -405,6 +420,90 @@ class UgreenCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     retained[0].update(settled)
 
         return data
+
+    async def _bound_only(self, listed: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The chargers bound at the gateway that the account's list lacks.
+
+        App 1.7 binds a charger at the gateway and in a second account list,
+        and that list answers only a login made under the app's name -- one
+        that signs the phone app out for as long as both run (#61). The gateway
+        answers the login made here, so what the account would have said is
+        put together from what does answer it.
+        """
+        if time.monotonic() < self._bindings_due:
+            return []
+        have = {(device.get("extra") or {}).get("iotId") for device in listed}
+        try:
+            bound = await self.rtcx.async_bindings()
+        except UgreenError as err:
+            # A second cloud, and a bad minute there must not take away the
+            # chargers it named a minute ago.
+            _LOGGER.debug("The gateway did not list its bindings: %s", err)
+            return [d for d in self._bound if d["extra"]["iotId"] not in have]
+        only = [binding for binding in bound if binding["iotId"] not in have]
+        if not only:
+            self._bindings_due = time.monotonic() + BINDINGS_INTERVAL
+        self._bound = [record for binding in only if (record := await self._record(binding))]
+        return self._bound
+
+    async def _record(self, binding: dict[str, Any]) -> dict[str, Any] | None:
+        """One gateway binding as the account's list gives a charger, or None.
+
+        The unit code is the charger's own serial number -- the two are the
+        same string -- so it is asked for once, of the charger, added or not:
+        the code is how the owner's choice of chargers names them. The model
+        code and the name come from UGREEN's product list, by the product key.
+        """
+        iot_id = binding["iotId"]
+        tag = logsafe.remember_charger(iot_id)
+        if self._bound_tries.get(iot_id, 0) >= MODEL_LOOKUP_ATTEMPTS:
+            return None
+        serial = self._serials.get(iot_id)
+        if serial is None:
+            if not binding["online"]:
+                return None  # Nobody to ask until it is back.
+            try:
+                serial = await self.rtcx.async_text_query(iot_id, QUERY_GET_SN)
+            except UgreenError as err:
+                _LOGGER.debug("%s did not say its serial number: %s", tag, err)
+            # What every entity of the charger is keyed on, so only something
+            # that can be a serial number is taken for one.
+            if serial and serial.isascii() and serial.isprintable() and " " not in serial:
+                self._serials[iot_id] = serial
+            else:
+                serial = None
+        product = None
+        if serial:
+            product_key = binding["productKey"]
+            if product_key not in self._catalog:
+                try:
+                    models = await self.api.product_catalog()
+                except UgreenError as err:
+                    _LOGGER.debug("The product list did not arrive: %s", err)
+                    models = []
+                self._catalog |= {m["productKey"]: m for m in models if m.get("productKey")}
+            product = self._catalog.get(product_key)
+        if product is None:
+            tries = self._bound_tries[iot_id] = self._bound_tries.get(iot_id, 0) + 1
+            if tries >= MODEL_LOOKUP_ATTEMPTS:
+                # Until the next start, which asks again.
+                _LOGGER.warning(
+                    "%s is bound to the account but cannot be shown: %s. "
+                    "Please report it at the integration's issue tracker",
+                    tag,
+                    f"UGREEN's product list has no product with the key {binding['productKey']}"
+                    if serial
+                    else "it did not say its serial number",
+                )
+            return None
+        # 1 when up, 0 when down, as the account's list has them.
+        up = int(binding["online"])
+        return {
+            "deviceUniqueCode": serial,
+            "productSerialNo": product.get("serialNo"),
+            "deviceName": product.get("name"),
+            "extra": {"iotId": iot_id, "onlineStatus": up, "networkStatus": up},
+        }
 
     def _added(self, devices: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """The chargers this entry was set up with, and word of any new one.

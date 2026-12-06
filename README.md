@@ -448,12 +448,12 @@ fine.
 - **Cloud polling only**, five seconds apart by default — see *Settings* above.
 - Logging in from the app with the same account can invalidate the integration's
   token. It re-authenticates on rejection, so this is self-healing.
-- **Chargers added with UGREEN app 1.7 or later** are listed only to a login made
-  as the app, and that login shares the phone app's session: while Home
-  Assistant runs, the app on your phone keeps getting signed out. The
-  integration signs in that way only when the account has no charger from an
-  older app. On an account that has one, a charger added with app 1.7 is not
-  found yet; open an issue if that is you.
+- **A charger added with UGREEN app 1.7 or later** is not in the account's own
+  list, so it is found at the device gateway, and it has to be online for
+  that: once after every Home Assistant start the integration asks the charger
+  itself for its serial number. One that is unplugged at that moment shows up
+  when it is back. The integration never signs in as the phone app, so the
+  app stays signed in.
 - Per-port switching (`SET_PORT_CONTROL`) is decoded but not exposed. The
   `custom` charging mode is read and shown -- one sensor per port group,
   created the first time the charger is seen in that mode and unavailable

@@ -19,8 +19,17 @@ from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.ugreen_connect import async_remove_config_entry_device
+from custom_components.ugreen_connect.api import UgreenError
 from custom_components.ugreen_connect.const import DOMAIN
-from tests_ha.conftest import DEVICE, DEVICE_CODE, IOT_ID, SECOND, SECOND_CODE, SECOND_IOT_ID
+from tests_ha.conftest import (
+    DEVICE,
+    DEVICE_CODE,
+    IOT_ID,
+    SECOND,
+    SECOND_CODE,
+    SECOND_IOT_ID,
+    gateway_binding,
+)
 
 ACCOUNT = {"email": "someone@example.invalid", "password": "not a real one", "region": "europe"}
 
@@ -356,3 +365,101 @@ async def test_the_160w_s_custom_limits_are_shown_without_protocols(hass, api, r
     assert limits["C1"].attributes["port"] == "C1"
     assert "protocols" not in limits["C1"].attributes
     assert "protocol_mask" not in limits["C1"].attributes
+
+
+# --- chargers only the gateway lists (#61) -----------------------------------
+#
+# App 1.7 binds a charger at the gateway and in an account list that answers
+# only a login made under the app's name, which signs the phone app out. So the
+# account's own list is empty for it, and the charger is put together from the
+# gateway's binding, its own serial number and the product list.
+
+
+async def test_a_charger_only_the_gateway_lists_is_the_charger_the_account_would_list(
+    hass, api, rtcx
+):
+    api.devices = []
+    rtcx.bindings = [gateway_binding(DEVICE)]
+    entry = await _set_up(hass, api, rtcx)
+
+    # Under the same unit code, so an entry made when the account still listed
+    # it keeps its devices, entities and history.
+    assert _devices(hass, entry) == {DEVICE_CODE}
+    device = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, DEVICE_CODE), entry.entry_id
+    )
+    assert (device.name, device.model_id) == ("UGREEN Nexode Pro 300W", "X783")
+    assert hass.states.get(_entity(hass, "sensor", f"{DEVICE_CODE}_status")).state == "online"
+    assert IOT_ID in rtcx.polled
+
+
+async def test_a_charger_in_both_lists_is_one_charger_and_is_not_asked_who_it_is(
+    hass, api, rtcx
+):
+    rtcx.bindings = [gateway_binding(DEVICE)]
+    entry = await _set_up(hass, api, rtcx)
+    assert _devices(hass, entry) == {DEVICE_CODE}
+    assert (IOT_ID, "serial") not in rtcx.talk
+    # And with nothing of its own to say, the gateway is not asked every poll.
+    for _ in range(3):
+        await entry.runtime_data.async_refresh()
+    assert rtcx.binding_asks == 1
+
+
+async def test_a_gateway_only_charger_is_asked_its_serial_once_and_survives_a_bad_minute(
+    hass, api, rtcx
+):
+    api.devices = []
+    rtcx.bindings = [gateway_binding(DEVICE)]
+    entry = await _set_up(hass, api, rtcx)
+
+    rtcx.bindings = UgreenError("/client/uc/listBindingByAccount: HTTP 503")
+    await entry.runtime_data.async_refresh()
+    assert [d["deviceUniqueCode"] for d in entry.runtime_data.account_devices] == [DEVICE_CODE]
+
+    rtcx.bindings = [gateway_binding(DEVICE, online=False)]
+    await entry.runtime_data.async_refresh()
+    assert hass.states.get(_entity(hass, "sensor", f"{DEVICE_CODE}_status")).state == "offline"
+    assert rtcx.talk.count((IOT_ID, "serial")) == 1
+    assert api.catalog_calls == 1
+
+
+async def test_a_gateway_only_charger_beside_a_listed_one_is_announced_not_added(
+    hass, api, rtcx
+):
+    """Bound with app 1.7 after the choice was made: the owner's call, as ever."""
+    rtcx.bindings = [gateway_binding(DEVICE), gateway_binding(SECOND)]
+    entry = await _set_up(
+        hass, api, rtcx, {"chargers": [DEVICE_CODE], "offered_chargers": [DEVICE_CODE]}
+    )
+    assert _devices(hass, entry) == {DEVICE_CODE}
+    assert SECOND_IOT_ID not in rtcx.polled
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, f"new_charger_{entry.entry_id}")
+    assert issue.translation_placeholders == {"names": "UGREEN Nexode Pro 160W"}
+
+
+async def test_a_charger_that_is_offline_waits_and_one_nobody_can_name_is_given_up_on(
+    hass, api, rtcx, caplog
+):
+    api.devices = []
+    # The first cannot be asked its serial; the second gives one, and its
+    # product is not in the list.
+    rtcx.bindings = [
+        gateway_binding(DEVICE, online=False),
+        gateway_binding(SECOND) | {"productKey": "a-key-no-list-has"},
+    ]
+    entry = await _set_up(hass, api, rtcx)
+    for _ in range(4):
+        await entry.runtime_data.async_refresh()
+    assert _devices(hass, entry) == set()
+    assert (IOT_ID, "serial") not in rtcx.talk
+    # Asked a bounded number of times, then said once, without the id.
+    assert api.catalog_calls == 3
+    said = [r.getMessage() for r in caplog.records if "cannot be shown" in r.getMessage()]
+    assert len(said) == 1 and "a-key-no-list-has" in said[0]
+    assert SECOND_IOT_ID not in said[0] and SECOND_CODE not in said[0]
+
+    rtcx.bindings = [gateway_binding(DEVICE)]
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert _devices(hass, entry) == {DEVICE_CODE}

@@ -376,6 +376,29 @@ class RtcxClient:
 
     # ------------------------------------------------------------------ queries
 
+    async def async_bindings(self) -> list[dict[str, Any]]:
+        """Every device bound to the account: cloud id, product key, online or not.
+
+        This is where the app binds a charger whatever its version, and it
+        answers the login made here -- unlike the account list app 1.7 keeps
+        its chargers in (#61).
+        shortcut: one page of 100; page through it if an account ever has more.
+        """
+        payload = await self.call(
+            "/client/uc/listBindingByAccount", {"pageNo": 1, "pageSize": 100}
+        )
+        data = payload.get("data")
+        items = data.get("data") if isinstance(data, dict) else None
+        return [
+            {
+                "iotId": item["iotId"],
+                "productKey": item.get("productKey"),
+                "online": item.get("status") == 1,
+            }
+            for item in (items if isinstance(items, list) else [])
+            if isinstance(item, dict) and isinstance(item.get("iotId"), str) and item["iotId"]
+        ]
+
     async def async_status(self, iot_id: str) -> bool:
         payload = await self.call("/client/thing/status/get", {"iotId": iot_id})
         return (payload.get("data") or {}).get("status") == 1

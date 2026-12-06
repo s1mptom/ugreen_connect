@@ -28,7 +28,7 @@ import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.ugreen_connect.const import CONF_REGION, DOMAIN
-from custom_components.ugreen_connect.protocol import parse_power_frame
+from custom_components.ugreen_connect.protocol import QUERY_GET_SN, parse_power_frame
 
 DEVICE_CODE = "FF7J0000000000001"
 IOT_ID = "an-iot-id"
@@ -183,6 +183,16 @@ FIRMWARE_OFFER: dict[str, Any] = {
 }
 
 
+def gateway_binding(device: dict[str, Any], *, online: bool = True) -> dict[str, Any]:
+    """A charger as the gateway's binding list names it."""
+    product = SECOND_PRODUCT if device is SECOND else PRODUCT
+    return {
+        "iotId": device["extra"]["iotId"],
+        "productKey": product["productKey"],
+        "online": online,
+    }
+
+
 def _reading(model: str | None) -> dict[str, Any]:
     """What the real client builds out of a report, names and all."""
     ports = parse_power_frame(X776_REPORT if model == "X776" else X783_REPORT, model)
@@ -209,6 +219,12 @@ class FakeApi:
         # than its own, as the real endpoint does. Nothing by default.
         self.firmware: dict[str, dict[str, Any]] = {}
         self.firmware_checks: list[tuple[str, int]] = []
+        # UGREEN's product list: each model's code, name and gateway product key.
+        self.catalog: list[dict[str, Any]] = [
+            {"serialNo": "030002", **PRODUCT},
+            {"serialNo": "030007", **SECOND_PRODUCT},
+        ]
+        self.catalog_calls = 0
 
     async def login(self, *_args: Any) -> None:
         return None
@@ -221,6 +237,10 @@ class FakeApi:
         if not self.product_answers:
             return None
         return dict(SECOND_PRODUCT if kwargs.get("serialNo") == "030007" else PRODUCT)
+
+    async def product_catalog(self) -> list[dict[str, Any]]:
+        self.catalog_calls += 1
+        return [dict(model) for model in self.catalog]
 
     async def get_wallpapers(self, *_args: Any) -> list[dict[str, Any]]:
         return []
@@ -270,6 +290,12 @@ class FakeRtcx:
         self.firmware_sent: list[dict[str, Any]] = []
         # Every conversation with a charger, in order, as (iot_id, what).
         self.talk: list[tuple[str, str]] = []
+        # What is bound at the gateway, as `gateway_binding` builds one; an
+        # exception here is raised instead. And the serial number each charger
+        # gives when asked -- one with none here does not answer.
+        self.bindings: list[dict[str, Any]] | Exception = []
+        self.binding_asks = 0
+        self.serials: dict[str, str] = {IOT_ID: DEVICE_CODE, SECOND_IOT_ID: SECOND_CODE}
 
     async def async_login(self) -> None:
         return None
@@ -334,8 +360,17 @@ class FakeRtcx:
     async def async_firmware_version(self, _iot_id: str) -> str:
         return "1.2.1"
 
-    async def async_text_query(self, *_args: Any, **_kwargs: Any) -> str:
-        return "a network"
+    async def async_bindings(self) -> list[dict[str, Any]]:
+        self.binding_asks += 1
+        if isinstance(self.bindings, Exception):
+            raise self.bindings
+        return [dict(binding) for binding in self.bindings]
+
+    async def async_text_query(self, iot_id: str, cmd: int) -> str | None:
+        if cmd != QUERY_GET_SN:
+            return "a network"
+        self.talk.append((iot_id, "serial"))
+        return self.serials.get(iot_id)
 
     async def async_start_firmware_update(self, iot_id: str, **sent: Any) -> None:
         self.talk.append((iot_id, "firmware"))

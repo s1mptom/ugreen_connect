@@ -218,79 +218,33 @@ def test_a_rate_limit_is_not_retried_against_the_catalog():
     assert asked == ["latest_issued"]
 
 
-# --- the device list the app reads since 1.7 (#61) --------------------------------
-
-CHARGER = {"deviceUniqueCode": "4c34f4", "productSerialNo": "030002", "extra": {"iotId": "x"}}
-
-
-def _listing(v2, v1, *, app_login=False):
-    """v2 and v1 answers: a list, or an exception to raise."""
-    client = api_module.UgreenApi(session=None, base_url="https://example.invalid")
-    client._credentials = ("e", "p")
-    client._app_login = app_login
-    asked: list[str] = []
-
-    async def _request(path, body=None, **_kw):
-        route = "v2" if "/v2/" in path else "v1"
-        asked.append(route)
-        answer = v2 if route == "v2" else v1
-        if isinstance(answer, Exception):
-            raise answer
-        return {"data": answer}
-
-    async def _relogin(force=False):
-        asked.append("login")
-        return True
-
-    client._request = _request
-    client._relogin = _relogin
-    return client, asked
+# --- chargers bound by app 1.7 (#61) ----------------------------------------------
+#
+# They are in a second account list, which answers only a login made under the
+# app's name. That login takes the phone app's session, each signing the other
+# out for as long as both run (seen live), so it is not made: such a charger is
+# found at the gateway instead (tests_ha/test_chargers.py).
 
 
-def test_an_account_v1_lists_chargers_for_never_signs_in_as_the_app():
-    """That login signs the phone app out, over and over (seen live)."""
-    client, asked = _listing([CHARGER], [CHARGER])
-    assert asyncio.run(client.get_devices()) == [CHARGER]
-    assert asked == ["v1"]
-    assert "x-ugreen-app-name" not in client._headers(False)
-
-
-def test_a_charger_only_the_v2_list_has_is_found_by_signing_in_as_the_app():
-    client, asked = _listing([CHARGER], [])
-    assert asyncio.run(client.get_devices()) == [CHARGER]
-    assert asked == ["v1", "login", "v2"]
-    # Once switched it stays: no second login on the next poll.
-    asked.clear()
-    assert asyncio.run(client.get_devices()) == [CHARGER]
-    assert asked == ["v1", "v2"]
-
-
-def test_both_lists_are_read_and_a_charger_in_both_counts_once():
-    """With the app's token v2 also holds what an older app bound (seen live)."""
-    older = {"deviceUniqueCode": "a1b2c3", "productSerialNo": "030007"}
-    client, _ = _listing([CHARGER], [older, CHARGER], app_login=True)
-    assert asyncio.run(client.get_devices()) == [older, CHARGER]
-
-
-def test_a_v2_failure_leaves_the_v1_list():
-    client, asked = _listing(api_module.UgreenError("HTTP 404"), [CHARGER], app_login=True)
-    assert asyncio.run(client.get_devices()) == [CHARGER]
-    assert asked == ["v1", "v2"]
-
-
-def test_a_rate_limit_on_v2_is_not_answered_from_v1():
-    client, _ = _listing(api_module.UgreenRateLimited("too many"), [CHARGER], app_login=True)
-    with pytest.raises(api_module.UgreenRateLimited):
-        asyncio.run(client.get_devices())
-
-
-def test_the_app_login_carries_the_app_identity_on_every_call():
-    """The v2 list is empty for a token issued without it (#61, seen live)."""
+def test_the_account_is_never_spoken_to_under_the_app_s_name():
     client = api_module.UgreenApi(session=None, base_url="https://example.invalid")
     client._token = "t"
-    client._app_login = True
+    asked: list[str] = []
+
+    async def _request(path, body=None, **kw):
+        asked.append(path)
+        assert "x-ugreen-app-name" not in (kw.get("extra_headers") or {})
+        return {"data": [{"deviceUniqueCode": "4c34f4"}]}
+
     for auth in (False, True):
-        headers = client._headers(auth)
-        assert headers["x-ugreen-app-system"] == "android"
-        assert headers["x-ugreen-app-name"] == "UGREEN CONNECT"
-        assert headers["x-ugreen-app-serialNo"] == "com.ugreen.iot.connect"
+        assert "x-ugreen-app-name" not in client._headers(auth)
+    client._request = _request
+    assert asyncio.run(client.get_devices()) == [{"deviceUniqueCode": "4c34f4"}]
+    asyncio.run(client.product_catalog())
+    assert asked == ["/app/v1/variety/deviceList", "/app/v1/product/model/list_issued_v2"]
+
+
+@pytest.mark.parametrize("answer", [None, [], "nothing", {"productModelDtoList": "nothing"}])
+def test_a_product_list_of_another_shape_is_an_empty_one(answer):
+    client, _ = _lookup({}, answer)
+    assert asyncio.run(client.product_catalog()) == []
