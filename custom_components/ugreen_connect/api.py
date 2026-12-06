@@ -125,6 +125,8 @@ class UgreenApi:
         self._user_id: str | None = None
         self._expires_at: float = 0.0
         self._credentials: tuple[str, str] | None = None
+        # Sign in as the phone app: only an account v1 lists nothing for (get_devices).
+        self._app_login = False
         # When the cloud may be spoken to again after a rate limit.
         self._rate_limited_until = 0.0
         self._relogin_lock = asyncio.Lock()
@@ -149,12 +151,15 @@ class UgreenApi:
             # Rejected with code 100013 "Missing request header [language]"
             # on some endpoints if absent.
             "language": self._language,
-            # The app's identity, sent from the login on: the token is tied to
-            # it, and the v2 device list is empty for a token without it (#61).
-            "x-ugreen-app-system": "android",
-            "x-ugreen-app-name": "UGREEN CONNECT",
-            "x-ugreen-app-serialNo": "com.ugreen.iot.connect",
         }
+        if self._app_login:
+            # The app's identity, from the login on: the token is tied to it,
+            # and the v2 device list is empty for a token without it (#61).
+            headers |= {
+                "x-ugreen-app-system": "android",
+                "x-ugreen-app-name": "UGREEN CONNECT",
+                "x-ugreen-app-serialNo": "com.ugreen.iot.connect",
+            }
         if auth and self._token:
             # The cloud hands back a token that already carries the "Bearer "
             # prefix, so adding another one would double it.
@@ -380,13 +385,23 @@ class UgreenApi:
         return (await self._post("/app/v1/user/getUserInfo", {})).get("data")
 
     async def get_devices(self) -> list[dict[str, Any]]:
-        """Return the bound devices for this account: both lists, v1 first.
+        """Return the bound devices for this account: v1, then v2 if needed.
 
-        App 1.7 reads only the v2 list, which is empty unless the token was
-        issued to the app (the identity headers in _headers, #61); a charger
-        bound by app 1.7 is in no other list. v1 is still read as it always was,
-        and a v2 failure leaves it alone.
+        A charger bound by app 1.7 is only in the v2 list, and v2 answers only
+        a login made as the app (#61). That login shares the phone app's
+        session: each signs the other out, over and over (seen live). So it is
+        made only for an account v1 lists nothing for.
+        shortcut: an account with a charger in v1 never sees one bound later by
+        app 1.7; make it an option if such an account turns up.
         """
+        older = self._device_list(
+            await self._request("/app/v1/variety/deviceList", method="GET"), "v1"
+        )
+        if not older and not self._app_login and self._credentials:
+            self._app_login = True
+            await self._relogin(force=True)
+        if not self._app_login:
+            return older
         try:
             newer = self._device_list(
                 await self._request("/app/v2/device/bind/deviceList", method="GET"), "v2"
@@ -396,9 +411,6 @@ class UgreenApi:
         except UgreenError as err:
             _LOGGER.debug("v2 deviceList failed: %s", err)
             newer = []
-        older = self._device_list(
-            await self._request("/app/v1/variety/deviceList", method="GET"), "v1"
-        )
         known = {d.get("deviceUniqueCode") for d in older} - {None, ""}
         return older + [d for d in newer if d.get("deviceUniqueCode") not in known]
 
@@ -470,6 +482,7 @@ class UgreenApi:
             "/app/v1/variety/getAppInfo",
             {"platform": APP_INFO_PLATFORM},
             method="GET",
+            extra_headers={"x-ugreen-app-system": "android"},
         )
         data = payload.get("data")
         if not isinstance(data, dict):
