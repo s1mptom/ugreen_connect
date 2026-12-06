@@ -441,13 +441,14 @@ class UgreenApi:
             ).get("data")
         except (UgreenAuthError, UgreenRateLimited):
             raise
-        except UgreenError:
+        except UgreenError as err:
             catalog = (
                 await self._request("/app/v1/product/model/list_issued_v2", method="GET")
             ).get("data")
             models = catalog.get("productModelDtoList") if isinstance(catalog, dict) else None
             for model in models or []:
                 if isinstance(model, dict) and model.get("serialNo") == params.get("serialNo"):
+                    _LOGGER.debug("latest_issued refused (%s); the product catalog answered", err)
                     return model
             raise
 
