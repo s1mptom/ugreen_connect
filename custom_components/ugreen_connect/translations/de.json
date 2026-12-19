@@ -217,6 +217,7 @@
       "init": {
         "title": "UGREEN-Connect-Optionen",
         "data": {
+          "serial_fallback": "Ersatz-Seriennummer",
           "scan_interval": "Abfrage alle",
           "region": "Region",
           "debug_dump": "Rohen Cloud-Schnappschuss in den Konfigurationsordner schreiben",
@@ -226,6 +227,7 @@
           "chargers": "Ladegeräte"
         },
         "data_description": {
+          "serial_fallback": "Nur bei fehlender automatischer Erkennung: Seriennummer des einzigen verknüpften Ladegeräts aus der App.",
           "scan_interval": "Wie oft ein Messwert eintrifft. Von Start zu Start gemessen, die Wartezeit auf die Antwort des Ladegeräts geht also davon ab, statt oben drauf zu kommen. 5 s hält die Wattzahl lebendig; höhere Werte belasten UGREENs Server weniger.",
           "region": "Nur ändern, wenn das Konto selbst auf einen anderen Server umgezogen ist. Das Passwort wird gegen die neue Region geprüft, bevor die Änderung übernommen wird.",
           "debug_dump": "Speichert ugreen_connect_debug.json einmal pro Neustart, nur für den Besitzer lesbar und ohne signierte Links. Die Datei enthält Kennungen Ihrer Ladegeräte und Ihres WLANs; sie wird gelöscht, wenn dies abgeschaltet wird.",
@@ -237,6 +239,7 @@
       }
     },
     "error": {
+      "invalid_serial": "Seriennummer (6–64 Buchstaben, Ziffern, _ oder -), Region und Gerät prüfen. Optionen ggf. neu öffnen.",
       "cannot_connect": "Die UGREEN-Cloud war nicht erreichbar.",
       "invalid_auth": "Konto oder Passwort wurde in dieser Region abgelehnt.",
       "no_charger": "Mindestens ein Ladegerät ankreuzen."

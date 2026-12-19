@@ -217,6 +217,7 @@
       "init": {
         "title": "Opciones de UGREEN Connect",
         "data": {
+          "serial_fallback": "Número de serie alternativo",
           "scan_interval": "Consultar cada",
           "region": "Región",
           "debug_dump": "Guardar una instantánea sin procesar de la nube en la carpeta de configuración",
@@ -226,6 +227,7 @@
           "chargers": "Cargadores"
         },
         "data_description": {
+          "serial_fallback": "Solo si falla la detección: número de serie del único cargador vinculado.",
           "scan_interval": "Cada cuánto llega una lectura. Se mide de inicio a inicio, así que la espera a que responda el cargador se descuenta de este tiempo en lugar de sumarse. Con 5 s la potencia se ve en tiempo real; súbelo para cargar menos los servidores de UGREEN.",
           "region": "Cámbiala solo si la propia cuenta se trasladó a otro servidor. La contraseña se comprueba en la nueva región antes de guardar el cambio.",
           "debug_dump": "Guarda ugreen_connect_debug.json una vez por reinicio, legible solo por el propietario y sin enlaces firmados. Contiene identificadores de tus cargadores y de tu Wi-Fi; se borra al desactivar esta opción.",
@@ -237,6 +239,7 @@
       }
     },
     "error": {
+      "invalid_serial": "Comprueba el número de serie, la región y el dispositivo.",
       "cannot_connect": "No se ha podido conectar con la nube de UGREEN.",
       "invalid_auth": "Se ha rechazado la cuenta o la contraseña en esa región.",
       "no_charger": "Marca al menos un cargador."
