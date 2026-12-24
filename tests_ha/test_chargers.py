@@ -389,6 +389,7 @@ async def test_a_charger_only_the_gateway_lists_is_the_charger_the_account_would
         (DOMAIN, DEVICE_CODE), entry.entry_id
     )
     assert (device.name, device.model_id) == ("UGREEN Nexode Pro 300W", "X783")
+    assert device.serial_number == DEVICE_CODE
     assert hass.states.get(_entity(hass, "sensor", f"{DEVICE_CODE}_status")).state == "online"
     assert IOT_ID in rtcx.polled
 

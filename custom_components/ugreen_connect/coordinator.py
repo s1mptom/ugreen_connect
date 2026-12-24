@@ -156,7 +156,7 @@ class UgreenCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._bindings_due = 0.0
         # In hass.data, as the installs below are: an entry reloaded while a
         # charger installs firmware must not ask that charger who it is. Empty
-        # for a charger that answered and gave no whole serial.
+        # for a charger that answered with its serial cut short.
         # shortcut: not kept across a restart, so a charger that is offline
         # then is absent until it is back; write it to a store if that bites.
         self._serials: dict[str, str] = hass.data.setdefault(f"{DOMAIN}_serials", {})
@@ -460,6 +460,8 @@ class UgreenCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         here, and `device_key` goes by its cloud id. One that gives no answer is
         not treated so: it may give its serial after the next start, and would
         come back as a second charger.
+        shortcut: so would this one, if a firmware ever gives the whole serial;
+        keep the first key in a store if one does.
         """
         iot_id = binding["iotId"]
         tag = logsafe.remember_charger(iot_id)
