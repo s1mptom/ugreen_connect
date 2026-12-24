@@ -83,6 +83,7 @@ DEFAULT_IDLE_END: Final = 120  # minutes
 # Neither set means every charger: an entry from before the choice goes on as
 # it did until its options are next saved, which records the choice.
 CONF_CHARGERS: Final = "chargers"
+CONF_SERIAL_FALLBACK: Final = "serial_fallback"
 CONF_OFFERED: Final = "offered_chargers"
 
 # --- RTCX/Polaris gateway (live telemetry) ---------------------------------

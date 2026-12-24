@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -33,6 +34,7 @@ from . import logsafe
 from .api import UgreenApi, UgreenAuthError, UgreenError
 from .const import (
     CONF_CHARGERS,
+    CONF_SERIAL_FALLBACK,
     CONF_DEBUG_DUMP,
     CONF_EFFICIENCY,
     CONF_IDLE_END,
@@ -326,6 +328,8 @@ class UgreenOptionsFlow(OptionsFlow):
         # On a submit, what the form showed -- not the account as it is now: a
         # charger bound while the form was open was never offered.
         offered = getattr(self, "_offered", None) or [str(device_key(d)) for d in devices]
+        target = getattr(coordinator, "serial_target", None)
+        saved = entry.options.get(CONF_SERIAL_FALLBACK, {})
 
         if user_input is not None:
             region = user_input[CONF_REGION]
@@ -340,6 +344,13 @@ class UgreenOptionsFlow(OptionsFlow):
                 except UgreenError as err:
                     _LOGGER.debug("Cannot reach region %s: %s", region, err)
                     errors["base"] = "cannot_connect"
+            manual = user_input.get(CONF_SERIAL_FALLBACK, "")
+            if manual and (
+                not target or target != getattr(self, "_target", None)
+                or region != entry.data.get(CONF_REGION, DEFAULT_REGION)
+                or not re.fullmatch(r"[a-zA-Z0-9_-]{6,64}", manual)
+            ):
+                errors[CONF_SERIAL_FALLBACK] = "invalid_serial"
             chosen: list[str] | None = None
             if devices and CONF_CHARGERS in user_input:
                 chosen = [key for key in offered if key in user_input[CONF_CHARGERS]]
@@ -362,6 +373,10 @@ class UgreenOptionsFlow(OptionsFlow):
                     CONF_EFFICIENCY: int(user_input[CONF_EFFICIENCY]),
                     CONF_IDLE_END: int(user_input[CONF_IDLE_END]),
                 }
+                if manual:
+                    options[CONF_SERIAL_FALLBACK] = {"iot_id": target, "serial": manual}
+                elif saved and not getattr(self, "_show_serial", False):
+                    options[CONF_SERIAL_FALLBACK] = saved
                 # The choice of chargers, if it was on the form; what it was
                 # before, if it was not.
                 if chosen is not None:
@@ -388,6 +403,12 @@ class UgreenOptionsFlow(OptionsFlow):
         }
         self._offered = offered
         schema = OPTIONS_SCHEMA
+        self._target = target
+        self._show_serial = bool(target and (not devices or saved.get("iot_id") == target))
+        if self._show_serial:
+            schema = schema.extend({vol.Optional(CONF_SERIAL_FALLBACK): PASSWORD_SELECTOR})
+            if saved.get("iot_id") == target:
+                current[CONF_SERIAL_FALLBACK] = saved["serial"]
         if devices:
             schema = schema.extend({vol.Required(CONF_CHARGERS): charger_selector(devices)})
             current[CONF_CHARGERS] = [

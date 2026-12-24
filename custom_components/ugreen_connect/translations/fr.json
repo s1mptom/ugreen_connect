@@ -217,6 +217,7 @@
       "init": {
         "title": "Options UGREEN Connect",
         "data": {
+          "serial_fallback": "Numéro de série de secours",
           "scan_interval": "Interroger toutes les",
           "region": "Région",
           "debug_dump": "Écrire un instantané brut du cloud dans le dossier de configuration",
@@ -226,6 +227,7 @@
           "chargers": "Chargeurs"
         },
         "data_description": {
+          "serial_fallback": "En cas d’échec uniquement : numéro de série du seul chargeur associé.",
           "scan_interval": "Fréquence des relevés. Mesurée d'un début au suivant : l'attente de la réponse du chargeur est donc incluse et ne s'y ajoute pas. 5 s garde la puissance en direct ; augmentez-la pour moins solliciter les serveurs UGREEN.",
           "region": "À changer uniquement si le compte a été déplacé vers un autre serveur. Le mot de passe est vérifié sur la nouvelle région avant d'enregistrer.",
           "debug_dump": "Enregistre ugreen_connect_debug.json à chaque actualisation. Ce sont les données brutes du cloud, non modifiées.",
@@ -237,6 +239,7 @@
       }
     },
     "error": {
+      "invalid_serial": "Vérifiez le numéro de série, la région et l’appareil.",
       "cannot_connect": "Impossible de joindre le cloud UGREEN.",
       "invalid_auth": "Compte ou mot de passe refusé dans cette région.",
       "no_charger": "Cochez au moins un chargeur."

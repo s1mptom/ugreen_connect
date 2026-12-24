@@ -217,6 +217,7 @@
       "init": {
         "title": "UGREEN Connect options",
         "data": {
+          "serial_fallback": "Fallback serial number",
           "scan_interval": "Poll every",
           "region": "Region",
           "debug_dump": "Write a raw cloud snapshot to the config folder",
@@ -226,6 +227,7 @@
           "chargers": "Chargers"
         },
         "data_description": {
+          "serial_fallback": "Only if automatic detection fails. Enter the serial from the app for the single bound charger.",
           "scan_interval": "How often a reading arrives. Measured start to start, so the wait for the charger to answer comes out of this rather than being added to it. 5 s keeps the wattage live; raise it to lean less on UGREEN's servers.",
           "region": "Only change this if the account itself was moved to another server. The password is checked against the new region before the change is kept.",
           "debug_dump": "Saves ugreen_connect_debug.json once per restart, readable by the owner only and without signed links. It holds identifiers of your chargers and Wi-Fi; it is deleted when this is turned off.",
@@ -237,6 +239,7 @@
       }
     },
     "error": {
+      "invalid_serial": "Check the serial (6–64 letters, digits, _ or -), region and device. Reopen options if the device changed.",
       "cannot_connect": "Could not reach the UGREEN cloud.",
       "invalid_auth": "The account or password was rejected in that region.",
       "no_charger": "Tick at least one charger."

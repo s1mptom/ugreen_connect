@@ -23,6 +23,7 @@ from .api import UgreenApi, UgreenAuthError, UgreenError
 from .const import (
     BINDINGS_INTERVAL,
     CONF_CHARGERS,
+    CONF_SERIAL_FALLBACK,
     CONF_IDLE_END,
     CONF_OFFERED,
     DEBUG_DUMP_FILE,
@@ -153,6 +154,7 @@ class UgreenCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # together, and what each took: its unit code, its product, and how
         # many times one of the two could not be had.
         self._bound: list[dict[str, Any]] = []
+        self.serial_target: str | None = None
         self._bindings_due = 0.0
         # In hass.data, as the installs below are: an entry reloaded while a
         # charger installs firmware must not ask that charger who it is. Empty
@@ -442,6 +444,9 @@ class UgreenCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.debug("The gateway did not list its bindings: %s", err)
             return [d for d in self._bound if d["extra"]["iotId"] not in have]
         only = [binding for binding in bound if binding["iotId"] not in have]
+        # A manual serial must never follow a replacement or be guessed
+        # from the order of multiple bindings.
+        self.serial_target = only[0]["iotId"] if len(only) == 1 and not listed else None
         if not only:
             self._bindings_due = time.monotonic() + BINDINGS_INTERVAL
         self._bound = [record for binding in only if (record := await self._record(binding))]
@@ -468,6 +473,16 @@ class UgreenCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._bound_tries.get(iot_id, 0) >= MODEL_LOOKUP_ATTEMPTS:
             return None
         serial = self._serials.get(iot_id)
+        fallback = self.config_entry.options.get(CONF_SERIAL_FALLBACK, {})
+        manual = None
+        if self.serial_target == iot_id == fallback.get("iot_id"):
+            manual = fallback.get("serial")
+        # Retry automatic discovery on reload, not on every telemetry poll.
+        if not serial and manual and any(
+            row["extra"]["iotId"] == iot_id and row["deviceUniqueCode"] == manual
+            for row in self._bound
+        ):
+            serial = manual
         if serial is None:
             if not binding["online"]:
                 return None  # Nobody to ask until it is back.
@@ -482,7 +497,10 @@ class UgreenCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             elif serial and serial.endswith("\ufffd"):  # what FF decodes to
                 self._serials[iot_id] = serial = ""
             else:
-                serial = None
+                # Never put a manual value in the shared automatic serial cache.
+                serial = manual
+                if serial:
+                    logsafe.remember_charger(iot_id, serial)
         product = None
         if serial is not None:
             product_key = binding["productKey"]
