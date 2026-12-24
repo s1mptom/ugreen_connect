@@ -123,7 +123,7 @@ class UgreenDeviceEntity(CoordinatorEntity[UgreenCoordinator]):
             name=device.get("deviceName") or f"UGREEN {self._key}",
             model=self._product.get("name") or device.get("deviceName"),
             model_id=self._product.get("productNo"),
-            serial_number=self._key,
+            serial_number=device.get("deviceUniqueCode"),
         )
         if firmware := (self._reading or {}).get("firmware"):
             info["sw_version"] = firmware

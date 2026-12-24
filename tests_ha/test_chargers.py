@@ -463,3 +463,40 @@ async def test_a_charger_that_is_offline_waits_and_one_nobody_can_name_is_given_
     await entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
     assert _devices(hass, entry) == {DEVICE_CODE}
+
+
+async def test_a_charger_that_gives_only_the_start_of_its_serial_goes_by_its_cloud_id(
+    hass, api, rtcx, caplog
+):
+    """A 160W's answer in #62: five characters of the serial, then twelve bytes of FF."""
+    api.devices = []
+    rtcx.bindings = [gateway_binding(SECOND)]
+    rtcx.serials = {SECOND_IOT_ID: (b"FF7K0" + b"\xff" * 12).decode("utf-8", "replace")}
+    entry = await _set_up(hass, api, rtcx)
+    for _ in range(3):
+        await entry.runtime_data.async_refresh()
+
+    assert _devices(hass, entry) == {SECOND_IOT_ID}
+    device = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, SECOND_IOT_ID), entry.entry_id
+    )
+    assert device.model_id == "X776"
+    assert device.serial_number is None, "neither the piece of one nor the cloud id"
+    assert hass.states.get(_entity(hass, "sensor", f"{SECOND_IOT_ID}_status")).state == "online"
+    assert SECOND_IOT_ID in rtcx.polled
+    assert rtcx.talk.count((SECOND_IOT_ID, "serial")) == 1, "it has no more to say"
+    assert "cannot be shown" not in caplog.text
+
+
+async def test_a_charger_that_does_not_answer_is_not_given_another_name(
+    hass, api, rtcx, caplog
+):
+    """It may give its serial after the next start, and would then be a second charger."""
+    api.devices = []
+    rtcx.bindings = [gateway_binding(SECOND)]
+    rtcx.serials = {}
+    entry = await _set_up(hass, api, rtcx)
+    for _ in range(4):
+        await entry.runtime_data.async_refresh()
+    assert _devices(hass, entry) == set()
+    assert "it did not say its serial number" in caplog.text
