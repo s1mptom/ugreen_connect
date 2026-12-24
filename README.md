@@ -453,7 +453,9 @@ fine.
   that: once after every Home Assistant start the integration asks the charger
   itself for its serial number. One that is unplugged at that moment shows up
   when it is back. The integration never signs in as the phone app, so the
-  app stays signed in.
+  app stays signed in. A charger that gives only the start of its serial
+  number, as a 160W has been seen to, is known by its cloud id instead, and its
+  pictures have no names or previews.
 - Per-port switching (`SET_PORT_CONTROL`) is decoded but not exposed. The
   `custom` charging mode is read and shown -- one sensor per port group,
   created the first time the charger is seen in that mode and unavailable

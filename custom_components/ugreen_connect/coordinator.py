@@ -155,7 +155,8 @@ class UgreenCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._bound: list[dict[str, Any]] = []
         self._bindings_due = 0.0
         # In hass.data, as the installs below are: an entry reloaded while a
-        # charger installs firmware must not ask that charger who it is.
+        # charger installs firmware must not ask that charger who it is. Empty
+        # for a charger that answered with its serial cut short.
         # shortcut: not kept across a restart, so a charger that is offline
         # then is absent until it is back; write it to a store if that bites.
         self._serials: dict[str, str] = hass.data.setdefault(f"{DOMAIN}_serials", {})
@@ -453,6 +454,14 @@ class UgreenCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         same string -- so it is asked for once, of the charger, added or not:
         the code is how the owner's choice of chargers names them. The model
         code and the name come from UGREEN's product list, by the product key.
+
+        The 160W in #62 gave the first five characters of its serial and FF for
+        the rest, all eight times it was asked. Such a charger gets no unit code
+        here, and `device_key` goes by its cloud id. One that gives no answer is
+        not treated so: it may give its serial after the next start, and would
+        come back as a second charger.
+        shortcut: so would this one, if a firmware ever gives the whole serial;
+        keep the first key in a store if one does.
         """
         iot_id = binding["iotId"]
         tag = logsafe.remember_charger(iot_id)
@@ -470,10 +479,12 @@ class UgreenCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # that can be a serial number is taken for one.
             if serial and serial.isascii() and serial.isprintable() and " " not in serial:
                 self._serials[iot_id] = serial
+            elif serial and serial.endswith("\ufffd"):  # what FF decodes to
+                self._serials[iot_id] = serial = ""
             else:
                 serial = None
         product = None
-        if serial:
+        if serial is not None:
             product_key = binding["productKey"]
             if product_key not in self._catalog:
                 try:
@@ -492,14 +503,14 @@ class UgreenCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "Please report it at the integration's issue tracker",
                     tag,
                     f"UGREEN's product list has no product with the key {binding['productKey']}"
-                    if serial
+                    if serial is not None
                     else "it did not say its serial number",
                 )
             return None
         # 1 when up, 0 when down, as the account's list has them.
         up = int(binding["online"])
         return {
-            "deviceUniqueCode": serial,
+            **({"deviceUniqueCode": serial} if serial else {}),
             "productSerialNo": product.get("serialNo"),
             "deviceName": product.get("name"),
             "extra": {"iotId": iot_id, "onlineStatus": up, "networkStatus": up},

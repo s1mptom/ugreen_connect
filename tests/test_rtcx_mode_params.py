@@ -630,6 +630,17 @@ def test_a_wi_fi_name_that_is_not_utf8_is_hidden_as_its_bytes():
         logsafe._compiled = None
 
 
+def test_a_serial_cut_short_with_ff_does_not_read_as_a_whole_one():
+    """A 160W's answer in #62, its characters swapped: the coordinator tells it by its tail."""
+    from conftest import protocol
+
+    frame = rtcx_module.build_frame(
+        rtcx_module.FRAME_QUERY, protocol.QUERY_GET_SN, b"FF7K0" + b"\xff" * 12
+    )
+    text = asyncio.run(_Client({IOT: frame}).client.async_text_query(IOT, protocol.QUERY_GET_SN))
+    assert text == "FF7K0" + "\ufffd" * 12
+
+
 def test_the_bytes_of_an_identifier_are_not_listed_one_by_one(caplog):
     """A MAC inside a body, spread over the list of what moved, is the MAC."""
     from conftest import logsafe
